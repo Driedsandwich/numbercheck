@@ -1,0 +1,10 @@
+# TSVer (CC BY-SA 4.0, carries a "do not train" canary) is fetched by a script, never committed
+data/tsver/
+data/paper_html/
+.venv/
+node_modules/
+.cache/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+eval/_*

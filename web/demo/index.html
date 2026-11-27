@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>numbercheck (browser only, provisional)</title>
+<script type="importmap">
+{ "imports": { "@huggingface/transformers": "../node_modules/@huggingface/transformers/dist/transformers.min.js" } }
+</script>
+</head>
+<body>
+<h1>numbercheck (provisional page)</h1>
+<p>この頁は文を外へ送らない（モデルの初めの取得だけ通信がある）。<br>
+This page does not send your text anywhere. The only network traffic is the one-time download of the embedding model
+(all-MiniLM-L6-v2, <span id="size">about 23 MB</span>); the World Bank data (0.9 MB; 0.4 MB if your host compresses it) comes from this site.</p>
+<textarea id="text" rows="5" cols="80">In 2020, life expectancy in Japan was 84.6 years.</textarea><br>
+<button id="check" disabled>Check</button>
+<span id="status">starting ...</span>
+<div id="out"></div>
+<script type="module">
+import * as T from "@huggingface/transformers";
+import { createEngine } from "../src/engine.js";
+import { makeEmbedder } from "../src/embed_transformers.js";
+
+const qs = new URLSearchParams(location.search);
+const dtype = qs.get("dtype") || "q8";                      // q8 = 23 MB, fp32 = 90 MB (the Python result is reproduced exactly with fp32)
+const $ = (id) => document.getElementById(id);
+$("size").textContent = dtype === "fp32" ? "about 90 MB" : "about 23 MB";
+const setStatus = (s) => { $("status").textContent = s; };
+
+// everything the page loads comes from this site, except the model (Hugging Face) unless ?local=1
+T.env.backends.onnx.wasm.wasmPaths = {
+  mjs: new URL("../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs", location.href).href,
+  wasm: new URL("../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm", location.href).href,
+};
+T.env.backends.onnx.wasm.numThreads = 1;
+if (qs.get("local")) { T.env.allowRemoteModels = false; T.env.allowLocalModels = true; T.env.localModelPath = "/models/"; }
+
+function show(verdicts) {
+  const out = $("out"); out.replaceChildren();
+  if (!verdicts.length) { out.textContent = "No numeric claim found in the text."; return; }
+  for (const v of verdicts) {
+    const d = document.createElement("div");
+    const h = document.createElement("h3"); h.textContent = v.status.toUpperCase() + " : " + v.claim.value_text + " (" + (v.country || "no country") + ")";
+    h.className = "status-" + v.status; d.append(h);
+    const p = document.createElement("p"); p.textContent = v.reason; d.append(p);
+    if (v.indicator_id) {
+      const q = document.createElement("p");
+      q.append("Indicator: " + v.indicator_name + " [" + v.indicator_id + "] match " + v.match_score.toFixed(2) + " ");
+      const a = document.createElement("a"); a.href = v.source_url; a.textContent = v.source_url; a.rel = "noreferrer"; q.append(a); d.append(q);
+    }
+    out.append(d);
+  }
+}
+
+try {
+  setStatus("loading data ...");
+  const data = await (await fetch("../data/wb_compact.json")).json();
+  setStatus("loading model (" + dtype + ", first time only) ...");
+  const embed = await makeEmbedder(T, { dtype, device: "wasm" });
+  const engine = await createEngine({ data, embed });
+  setStatus("ready. Nothing you type leaves this page.");
+  const run = async () => {
+    $("check").disabled = true; setStatus("checking ...");
+    const verdicts = await engine.checkText($("text").value);
+    show(verdicts); window.__verdicts = verdicts;
+    setStatus("done"); $("check").disabled = false;
+    document.body.dataset.state = "done";
+    const pre = document.createElement("pre"); pre.id = "json"; pre.hidden = true; pre.textContent = JSON.stringify(verdicts.map((v) => ({ status: v.status, indicator_id: v.indicator_id, official_value: v.official_value, official_year: v.official_year, reason: v.reason })));
+    document.body.append(pre);
+  };
+  $("check").addEventListener("click", run);
+  $("check").disabled = false;
+  const hq = new URLSearchParams(location.hash.slice(1)).get("q");   // test hook: the sentence travels in the #fragment, which browsers never send to a server
+  if (hq) { $("text").value = hq; if (qs.get("auto")) await run(); }
+} catch (e) {
+  setStatus("error: " + e);
+  document.body.dataset.state = "error"; document.body.dataset.error = String(e && e.stack || e);
+}
+</script>
+</body>
+</html>

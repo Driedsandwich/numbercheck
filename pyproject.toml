@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "numbercheck"
+version = "0.1.0"
+description = "Check numeric claims in English text against World Bank statistics snapshots; say 'unknown' when unsure."
+requires-python = ">=3.10"
+dependencies = ["numpy", "scikit-learn", "sentence-transformers", "mcp"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+numbercheck = "numbercheck.cli:main"
+numbercheck-mcp = "numbercheck.mcp_server:main"
+
+[tool.setuptools]
+packages = ["numbercheck"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

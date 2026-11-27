@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8">
+<script type="importmap">{ "imports": { "@huggingface/transformers": "../node_modules/@huggingface/transformers/dist/transformers.min.js" } }</script>
+<body><script type="module">
+// Runs the 950 test sentences through engine.js inside the browser (onnxruntime-web, WASM) and writes {id: status} to #json.
+import * as T from "@huggingface/transformers";
+import { createEngine } from "../src/engine.js";
+import { makeEmbedder } from "../src/embed_transformers.js";
+const qs = new URLSearchParams(location.search);
+const dtype = qs.get("dtype") || "q8";
+T.env.backends.onnx.wasm.wasmPaths = {
+  mjs: new URL("../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs", location.href).href,
+  wasm: new URL("../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm", location.href).href };
+T.env.backends.onnx.wasm.numThreads = 1;
+T.env.allowRemoteModels = false; T.env.allowLocalModels = true; T.env.localModelPath = "/models/";
+let res = {}, sc = {};
+try {
+  const data = await (await fetch("../data/wb_compact.json")).json();
+  const items = await (await fetch("./testset_texts.json")).json();
+  const embed = await makeEmbedder(T, { dtype, device: "wasm" });
+  const engine = await createEngine({ data, embed });
+  for (const it of items) {
+    const cl = engine.extractClaims(it.text);
+    if (!cl.length) { res[it.id] = "unknown"; continue; }
+    const v = await engine.checkClaim(cl[0]); res[it.id] = v.status; sc[it.id] = v.match_score;
+  }
+  document.body.dataset.state = "done";
+} catch (e) { document.body.dataset.state = "error"; document.body.dataset.error = String(e.stack || e); }
+const p = document.createElement("pre"); p.id = "json"; p.textContent = JSON.stringify({ status: res, score: sc }); document.body.append(p);
+</script></body>

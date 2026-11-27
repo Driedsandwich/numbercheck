@@ -1,0 +1,15 @@
+{
+ "json_bytes": 877314,
+ "gz_bytes": 382086,
+ "indicators": 12,
+ "entities": 266,
+ "entities_without_iso3": 5,
+ "observations_incl_missing": 76608,
+ "observations_with_value": 68859,
+ "country_patterns": 363,
+ "year_range": [
+  2000,
+  2023
+ ],
+ "source_bytes": 17757136
+}

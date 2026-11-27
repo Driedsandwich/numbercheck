@@ -1,0 +1,12 @@
+{
+  "MAIN": {
+    "threshold": 0.38,
+    "train_macro_f1": 0.974667625794234,
+    "train_verdict_acc": 0.975
+  },
+  "B1": {
+    "threshold": 0.12,
+    "train_macro_f1": 0.8121547138670843,
+    "train_verdict_acc": 0.8092105263157895
+  }
+}
