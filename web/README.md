@@ -37,7 +37,7 @@ instead of huggingface.co). The page needs http(s) (import map and fetch); it do
 | `test/browser_parity.html`, `browser_compare.mjs`, `browser_{fp32,q8}.json` | the same 950 claims run inside Chrome (WASM) |
 | `test/demo_check.mjs` | headless Chrome through the DevTools protocol (no puppeteer) |
 | `demo/index.html`, `demo/serve.mjs` | provisional page + a 30-line static server |
-| `test/token_lengths.mjs`, `test/debug_tokenizer.html` | token count of the 12 indicator texts; a small debugging page |
+| `test/text_lengths.mjs`, `test/debug_tokenizer.html` | token count of the 12 indicator texts; a small debugging page |
 
 ## API
 
