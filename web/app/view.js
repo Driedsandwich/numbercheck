@@ -1,16 +1,16 @@
 const statuses = {
-  consistent: { label: "Match", summary: "合う", icon: "✓" },
-  inconsistent: { label: "Mismatch", summary: "合わない", icon: "×" },
-  unknown: { label: "Unknown", summary: "分からない", icon: "?" },
+  consistent: { label: "Match", icon: "✓" },
+  inconsistent: { label: "Mismatch", icon: "×" },
+  unknown: { label: "Unknown", icon: "?" },
 };
 const formatValue = new Intl.NumberFormat("en", { maximumFractionDigits: 12 }).format;
 const formatDifference = new Intl.NumberFormat("en", { maximumFractionDigits: 2 }).format;
 const units = {
   percent: ["", "%"],
   usd: ["US$ ", ""],
-  years: ["", " 年"],
-  per_1000: ["", "（出生千人あたり）"],
-  births_per_woman: ["", "（女性一人あたり）"],
+  years: ["", " years"],
+  per_1000: ["", " per 1,000 births"],
+  births_per_woman: ["", " births per woman"],
 };
 
 export function mountApp(document, loadEngine) {
@@ -37,7 +37,7 @@ export function mountApp(document, loadEngine) {
     }
     if (event.status === "done" && event.file?.endsWith(".onnx")) {
       loading.hidden = true;
-      status.textContent = "モデルを準備しています。";
+      status.textContent = "Preparing the model…";
     }
   }
 
@@ -48,16 +48,16 @@ export function mountApp(document, loadEngine) {
       loading.hidden = false;
       progress.removeAttribute("value");
       progressValue.textContent = "";
-      status.textContent = "確認の準備をしています。";
+      status.textContent = "Getting ready to check…";
       enginePromise = loadEngine(onProgress).then((engine) => {
         engineReady = true;
         loading.hidden = true;
-        status.textContent = "確認できます。";
+        status.textContent = "Ready to check.";
         return engine;
       }).catch((error) => {
         enginePromise = undefined;
         loading.hidden = true;
-        status.textContent = "準備に失敗しました。通信状況を確かめて、もう一度 Check を押すか頁を再読み込みしてください。";
+        status.textContent = "Could not start. Check your connection, then press Check again or reload the page.";
         throw error;
       });
     }
@@ -75,42 +75,40 @@ export function mountApp(document, loadEngine) {
   function makeNote(verdict, engine, number) {
     const note = get("verdict-note").content.firstElementChild.cloneNode(true);
     const field = (name) => note.querySelector(`[data-field="${name}"]`);
-    const { label, summary, icon } = statuses[verdict.status];
+    const { label, icon } = statuses[verdict.status];
     note.id = `note-${number}`;
     note.dataset.status = verdict.status;
     const back = note.querySelector(".note-back");
     back.href = `#claim-${number}`;
     back.textContent = String(number);
-    back.setAttribute("aria-label", `文中の数 ${number} へ戻る`);
+    back.setAttribute("aria-label", `Back to number ${number} in the text`);
     field("status").textContent = label;
-    field("summary").textContent = summary;
     note.querySelector(".status-icon").textContent = icon;
     field("claim").textContent = verdict.claim.value_text;
 
     const reason = get("unknown-reasons").content.querySelector(`[data-reason="${verdict.reason_code}"]`);
     field("unknown").hidden = verdict.status !== "unknown";
-    field("unknown").textContent = reason?.textContent ?? "この主張を公式の値と照らせません。";
+    field("unknown").textContent = reason?.textContent ?? "Could not check this claim against official data.";
 
     const difference = field("difference");
     difference.hidden = verdict.status === "unknown";
     if (verdict.difference_pp !== null) {
-      difference.append(`差 ${formatDifference(verdict.difference_pp)} `,
+      difference.append(`Difference: ${formatDifference(verdict.difference_pp)} `,
         get("difference-points").content.cloneNode(true));
     } else if (verdict.relative_difference !== null) {
-      difference.textContent = `相対差 ${formatDifference(verdict.relative_difference * 100)}%`;
+      difference.textContent = `Relative difference: ${formatDifference(verdict.relative_difference * 100)}%`;
     } else if (verdict.official_value === 0) {
-      difference.textContent = "公式値が 0 のため相対差を出せません。";
+      difference.textContent = "The official value is zero, so there is no relative difference.";
     }
 
     const kind = engine.dataset.indicators[verdict.indicator_id]?.unit_kind;
     const [prefix, suffix] = units[kind] ?? ["", ""];
     field("official").textContent = verdict.official_value === null ?
-      "未確認" : `${prefix}${formatValue(verdict.official_value)}${suffix}`;
+      "Unavailable" : `${prefix}${formatValue(verdict.official_value)}${suffix}`;
     const year = verdict.official_year ?? verdict.claim.year;
     const latest = verdict.official_year !== null && verdict.claim.year === null;
-    field("year").textContent = year === null ? "年の指定なし" : `${year} 年${latest ? "（収録中の最新年）" : ""}`;
-    field("indicator").textContent = verdict.indicator_name ?? "未特定";
-    if (!verdict.indicator_name) field("indicator").removeAttribute("lang");
+    field("year").textContent = year === null ? "No year given" : `${year}${latest ? " (latest available)" : ""}`;
+    field("indicator").textContent = verdict.indicator_name ?? "Unidentified";
     const url = field("url");
     url.hidden = !verdict.source_url;
     field("no-source").hidden = !url.hidden;
@@ -146,9 +144,8 @@ export function mountApp(document, loadEngine) {
       tag.textContent = String(number);
       const description = document.createElement("span");
       description.id = `claim-label-${number}`;
-      description.lang = "ja";
       description.className = "visually-hidden";
-      description.textContent = `確認結果 ${number}、${statuses[verdict.status].summary}`;
+      description.textContent = `Result ${number}: ${statuses[verdict.status].label}`;
       link.append(mark, tag, description);
       annotated.append(link);
       notes.append(makeNote(verdict, engine, number));
@@ -161,7 +158,7 @@ export function mountApp(document, loadEngine) {
     edit.hidden = false;
     guide.hidden = true;
     results.hidden = false;
-    status.textContent = verdicts.length ? `${verdicts.length} 件の確認結果があります。` : empty.textContent;
+    status.textContent = verdicts.length ? `${verdicts.length} ${verdicts.length === 1 ? "result" : "results"}.` : empty.textContent;
   }
 
   let busy = false;
@@ -171,13 +168,13 @@ export function mountApp(document, loadEngine) {
     input.readOnly = true;
     button.setAttribute("aria-disabled", "true");
     edit.disabled = true;
-    if (engineReady) status.textContent = "確認しています。";
+    if (engineReady) status.textContent = "Checking…";
     try {
       const text = input.value;
       const verdicts = await check(text);
       display(text, verdicts, await getEngine());
     } catch {
-      if (engineReady) status.textContent = "確認中にエラーが起きました。もう一度 Check を押してください。";
+      if (engineReady) status.textContent = "Something went wrong while checking. Press Check to try again.";
     } finally {
       input.readOnly = false;
       edit.disabled = false;
@@ -188,7 +185,7 @@ export function mountApp(document, loadEngine) {
 
   function updateGuide() {
     guide.textContent = input.value === originalExample ?
-      "下の文は例。自分の文を貼ってください。" : "英語の文を貼り、Check を押してください。";
+      "The text below is an example. Paste your own text." : "Paste English text and press Check.";
   }
   input.addEventListener("input", updateGuide);
   edit.addEventListener("click", () => {

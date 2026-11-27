@@ -7,8 +7,8 @@ Apache License 2.0 (full text below)
 * Hugging Face Tokenizers for JavaScript (@huggingface/tokenizers), bundled in Transformers.js
   https://github.com/huggingface/tokenizers.js
 * Xenova/all-MiniLM-L6-v2, ONNX conversion of sentence-transformers/all-MiniLM-L6-v2
-  Model files are downloaded from Hugging Face by the browser.
-  The model's published metadata declares Apache-2.0.
+  The q8 weights, model configuration, and tokenizer files are bundled in models/.
+  The model is licensed under Apache-2.0 (full text below).
   https://huggingface.co/Xenova/all-MiniLM-L6-v2
 
 MIT-licensed components (full notices below)

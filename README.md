@@ -3,12 +3,13 @@
 Checks numeric claims in English text against a World Bank Open Data snapshot and says **unknown** when it
 cannot match a claim to a statistic. The browser prototype and the Python CLI and MCP server use the same snapshot.
 
-## Web 試作
+## Web prototype
 
-**無料・速い（初期化後は 1 件数ミリ秒）・文を外へ送らない・照らせない時は控える。**
+The checker is free and keeps your text on the page. It takes a few milliseconds per claim after startup
+in the Node test. It shows **Unknown** when it cannot check a claim.
 
-英語の文を貼って **Check** を押すと、本文中の数と右余白の付箋が同じ番号でつながります。
-配布用の静的サイトは `web/app/dist/` に生成します。[起動・GitHub Pages 掲載手順と q8 の検証結果](web/README.md#web-試作の起動と公開)
+Paste English text and press **Check**. Each marked number links to its numbered note in the margin.
+The static build goes in `web/app/dist/`. [Build and publish the web app](web/README.md#build-and-publish-the-web-app)
 
 ## Install and run
 
@@ -309,11 +310,13 @@ Wrong answers overall (MAIN, mappable, answered): 21.  Of these, series not amon
 
 ## Known limitations
 
-### 効かない所
+### When the checker says Unknown
 
-取り置きの 190 件で、国の公式の値の表を全部渡した AI（Claude Opus）は 190/190・Haiku は 184/190 に対し、この道具は 139/190（答えた 90 件は全部正しく、答えられる主張の 36% を控えた）。実のファクトチェックの主張 304 件（TSVer）では 4 分の 3 に Unknown と答える
+On 190 held-out claims, Claude Opus and Haiku scored 190/190 and 184/190 when given the full table of official values.
+The Python checker scored 139/190. All 90 claims it answered were correct, and it returned Unknown for
+36% of the answerable claims. On 304 real fact-checking claims from TSVer, it returned Unknown about three quarters of the time.
 
-ここでの 139/190 は Python 版の評価です。[ブラウザ試作の q8 評価](web/README.md#q8-の検証)
+[See the web app’s q8 results](web/README.md#q8-test-results)
 
 - **Synthetic, templated claims are easier than real-world text.** All test sentences come from 15 templates with one
   claim each; real prose (several numbers, comparisons, ranges, demonyms, "doubled since 2000", pronouns) is mostly

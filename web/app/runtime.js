@@ -1,7 +1,7 @@
-import { createEngine, DEFAULT_THRESHOLD, Q8_THRESHOLD } from "./engine.js";
-import { makeEmbedder } from "./embed_transformers.js";
+import { createEngine, Q8_THRESHOLD } from "./engine.js";
+import { makeEmbedder, MODEL_ID } from "./embed_transformers.js";
 
-export async function loadEngine(dtype, onProgress) {
+export async function loadEngine(onProgress) {
   const response = await fetch(new URL("./wb_compact.json", import.meta.url));
   if (!response.ok) throw new Error("Could not load the World Bank data");
   const data = await response.json();
@@ -11,9 +11,17 @@ export async function loadEngine(dtype, onProgress) {
   const wasmAsset = (extension) => new URL(`./vendor/ort-wasm-simd-threaded.asyncify.${extension}`, import.meta.url).href;
   wasm.wasmPaths = { mjs: wasmAsset("mjs"), wasm: wasmAsset("wasm") };
   wasm.numThreads = 1;
-  transformers.env.allowLocalModels = false;
+  transformers.env.allowRemoteModels = false;
+  transformers.env.allowLocalModels = true;
+  const models = new URL("./models/", import.meta.url);
+  transformers.env.localModelPath = models.href;
+  transformers.env.cacheKey = "numbercheck-models";
   transformers.env.useWasmCache = false;
-  const embed = await makeEmbedder(transformers, { dtype, device: "wasm", progress_callback: onProgress });
+  // Tokenizer discovery requires a pathname when remote lookups are disabled.
+  const tokenizerPath = new URL(MODEL_ID, models).pathname;
+  const embed = await makeEmbedder(transformers, {
+    dtype: "q8", device: "wasm", tokenizerPath, progress_callback: onProgress,
+  });
 
-  return createEngine({ data, embed, threshold: dtype === "q8" ? Q8_THRESHOLD : DEFAULT_THRESHOLD });
+  return createEngine({ data, embed, threshold: Q8_THRESHOLD });
 }

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { makeEmbedder, MODEL_ID } from "../src/embed_transformers.js";
 
-export async function makeWasmEmbedder(dtype) {
+export async function makeWasmEmbedder(dtype, modelDir = new URL(`../.cache/hf/${MODEL_ID}/main/`, import.meta.url)) {
   // Select the web backend on import, then let the WASM loader use Node's filesystem.
   const nodeProcess = globalThis.process;
   let transformers;
@@ -20,7 +20,7 @@ export async function makeWasmEmbedder(dtype) {
   transformers.env.allowLocalModels = true;
   transformers.env.localModelPath = "/models/";
   transformers.env.allowRemoteModels = false;
-  // Serve only the model files under the local test cache. No HTTP request is made.
+  // Serve only the model files under modelDir. No HTTP request is made.
   transformers.env.fetch = async (request) => {
     const prefix = `/models/${MODEL_ID}/`;
     const filename = String(request).slice(prefix.length);
@@ -28,7 +28,7 @@ export async function makeWasmEmbedder(dtype) {
       throw new Error(`Unexpected model request: ${request}`);
     }
     try {
-      const bytes = await readFile(new URL(`../.cache/hf/${MODEL_ID}/main/${filename}`, import.meta.url));
+      const bytes = await readFile(new URL(filename, modelDir));
       return new Response(bytes, { headers: { "content-length": bytes.length } });
     } catch (error) {
       if (error.code === "ENOENT") return new Response(null, { status: 404 });

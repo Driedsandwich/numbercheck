@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import { makeWasmEmbedder } from "./wasm_embedder.mjs";
 
 const dist = new URL("../app/dist/", import.meta.url);
+const { MODEL_ID } = await import(new URL("embed_transformers.js", dist));
 const { createEngine, Q8_THRESHOLD } = await import(new URL("engine.js", dist));
 const { mountApp } = await import(new URL("view.js", dist));
 const read = (name) => readFile(new URL(name, dist), "utf8");
@@ -15,38 +16,58 @@ const html = await read("index.html");
 
 test("required HTML copy and links", async () => {
   const { document, Node } = open(html).window;
-  const text = document.body.textContent;
   const reasons = [...document.querySelector("#unknown-reasons").content.querySelectorAll("[data-reason]")];
+  const expectedReasons = {
+    country_not_found: "Could not identify the country.",
+    country_unavailable: "The dataset has no data for this country.",
+    metric_not_found: "Could not tell what the number measures.",
+    indicator_unmatched: "Could not find matching official data.",
+    unit_mismatch: "The claim and the indicator use different units.",
+    series_unavailable: "No official data for this indicator in this country.",
+    year_unavailable: "No value is available for that year.",
+  };
+  const modelFiles = ["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_quantized.onnx"];
+  const sizes = await Promise.all(modelFiles.map(async (file) =>
+    (await stat(new URL(`models/${MODEL_ID}/${file}`, dist))).size));
+  const totalMB = Math.round(sizes.reduce((total, size) => total + size, 0) / 1_000_000);
+  const privacy = document.querySelector(".privacy").textContent;
   const checks = [
-    ["privacy", text.includes("この頁は文を外へ送りません（最初にモデルを 1 回だけ取りに行きます）")],
-    ["free", text.includes("お金はかかりません")],
-    ["example guide", text.includes("下の文は例。自分の文を貼ってください")],
-    ["Unknown translations", reasons.length === 7 && reasons.every((p) => /[ぁ-ん]/.test(p.textContent))
-      && ["国が分からない", "公式の系列がありません", "その年の値がありません"]
-        .every((fragment) => reasons.some((p) => p.textContent.includes(fragment)))],
-    ["percentage points", document.querySelector("#difference-points").content.textContent === "percentage points（割合の差）"],
+    ["English page language", document.documentElement.lang === "en"],
+    ["privacy", privacy.startsWith(`Your text never leaves this page. The model is loaded from this site once (about ${totalMB} MB).`)],
+    ["free", privacy.endsWith(" Free.")],
+    ["example guide", document.querySelector("#example-guide").textContent === "The text below is an example. Paste your own text."],
+    ["percentage points", document.querySelector("#difference-points").content.textContent === "percentage points (pp)"],
     ["For AI agents", document.querySelector('a[href="./agents.html"]')?.textContent === "For AI agents"],
     ["data attribution", document.querySelector("footer").textContent.includes(attribution)],
     ["notices link", document.querySelectorAll('footer a[href="./THIRD_PARTY_NOTICES.txt"]').length === 1],
-    ["progress has a label", document.querySelector('label[for="model-progress"]') !== null],
+    ["progress has a label", document.querySelector('label[for="model-progress"]')?.textContent === "Loading the model"],
     ["single Check above the text", document.querySelectorAll("#check").length === 1
       && Boolean(document.querySelector("#check").compareDocumentPosition(document.querySelector("#claim-text"))
         & Node.DOCUMENT_POSITION_FOLLOWING)],
     ["results initially hidden", document.querySelector("#results").hidden && !document.querySelector("#notes").children.length],
   ];
   for (const [name, passed] of checks) assert.ok(passed, name);
-  console.log(`HTML checks: ${checks.length}/${checks.length}; Japanese Unknown reasons: ${reasons.length}`);
+  assert.equal(reasons.length, Object.keys(expectedReasons).length);
+  assert.deepEqual(Object.fromEntries(reasons.map((p) => [p.dataset.reason, p.textContent])), expectedReasons);
+  console.log(`Main HTML checks: ${checks.length}/${checks.length}. English Unknown reasons: ${reasons.length}/${reasons.length}.`);
 
   const agents = open(await read("agents.html")).window.document;
-  for (const phrase of ["numbercheck check", "numbercheck find", "numbercheck-mcp", "find_indicator",
-    "check_claim", "window.numbercheck.check(text)"]) assert.ok(agents.body.textContent.includes(phrase), phrase);
+  const agentPhrases = ["Install from the repository root.", "numbercheck check", "numbercheck find",
+    "numbercheck-mcp", "Returns possible indicators with confidence scores and definitions.",
+    "Checks numeric claims in the text and returns a verdict for each.", "window.numbercheck.check(text)",
+    "The result is an empty array if there are no numeric claims to check."];
+  assert.equal(agents.documentElement.lang, "en");
+  for (const phrase of agentPhrases) assert.ok(agents.body.textContent.includes(phrase), phrase);
+  console.log(`Agent page checks: ${agentPhrases.length + 1}/${agentPhrases.length + 1}.`);
   const notices = await read("THIRD_PARTY_NOTICES.txt");
-  for (const phrase of ["@huggingface/transformers", "onnxruntime-web", "Xenova/all-MiniLM-L6-v2",
-    "Apache License", "MIT License"]) assert.ok(notices.includes(phrase), phrase);
+  const noticePhrases = ["@huggingface/transformers", "onnxruntime-web", MODEL_ID,
+    "bundled in models/", "licensed under Apache-2.0", "Apache License", "MIT License"];
+  for (const phrase of noticePhrases) assert.ok(notices.includes(phrase), phrase);
+  console.log(`Third-party notice checks: ${noticePhrases.length}/${noticePhrases.length}.`);
 });
 
 test("q8 example, asynchronous API, annotation links, and editing", async (t) => {
-  const embed = await makeWasmEmbedder("q8");
+  const embed = await makeWasmEmbedder("q8", new URL(`models/${MODEL_ID}/`, dist));
   t.after(() => embed.extractor.dispose());
   const data = JSON.parse(await read("wb_compact.json"));
   const engine = await createEngine({ data, embed, threshold: Q8_THRESHOLD });
@@ -78,8 +99,8 @@ test("q8 example, asynchronous API, annotation links, and editing", async (t) =>
   assert.equal(noteList.children.length, verdicts.length);
   const statuses = Array.from(noteList.querySelectorAll('[data-field="status"]'), (field) => field.textContent);
   assert.deepEqual(statuses, ["Match", "Mismatch", "Unknown"]);
-  assert.match(noteList.children[1].textContent, /8\.92 percentage points（割合の差）/);
-  assert.match(noteList.children[2].textContent, /対応する公式の系列が見つかりません/);
+  assert.match(noteList.children[1].textContent, /8\.92 percentage points \(pp\)/);
+  assert.match(noteList.children[2].textContent, /Could not find matching official data\./);
   assert.equal(noteList.children[2].querySelector('[data-field="url"]').hidden, true);
 
   verdicts.forEach((v, i) => {
@@ -92,7 +113,7 @@ test("q8 example, asynchronous API, annotation links, and editing", async (t) =>
     assert.ok(document.getElementById(link.getAttribute("aria-describedby")));
     if (v.source_url) {
       assert.equal(note.querySelector('[data-field="url"]').getAttribute("href"), v.source_url);
-      assert.equal(note.querySelector('[data-field="year"]').textContent, `${v.official_year} 年`);
+      assert.equal(note.querySelector('[data-field="year"]').textContent, String(v.official_year));
       assert.equal(note.querySelector('[data-field="indicator"]').textContent, v.indicator_name);
     }
   });
@@ -107,7 +128,7 @@ test("q8 example, asynchronous API, annotation links, and editing", async (t) =>
 
   input.value = "No numbers here.";
   input.dispatchEvent(new window.Event("input"));
-  assert.match(document.querySelector("#example-guide").textContent, /英語の文を貼り/);
+  assert.equal(document.querySelector("#example-guide").textContent, "Paste English text and press Check.");
   button.click();
   await setImmediate();
   assert.equal(document.querySelector("#empty-result").hidden, false);

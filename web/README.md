@@ -4,58 +4,64 @@
 in `app/` runs locally in the browser. It shows the supplied example before Check and displays the marked-up text and
 verdict notes after Check. The palette is defined by CSS custom properties in `app/styles.css`.
 
-## Web 試作の起動と公開
+## Build and publish the web app
 
-リポジトリのルートで実行します（Node.js と npm が必要です）。
+Run from the repository root with Node.js and npm. Download the four model files before building.
 
 ```bash
 npm --prefix web ci --ignore-scripts
+model_cache=web/.cache/hf/Xenova/all-MiniLM-L6-v2/main
+mkdir -p "$model_cache/onnx"
+for file in config.json tokenizer.json tokenizer_config.json onnx/model_quantized.onnx; do
+  curl -fL "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/$file" -o "$model_cache/$file.part" &&
+    mv "$model_cache/$file.part" "$model_cache/$file" || break
+done
 npm --prefix web run build:app
 python3 -m http.server --directory web/app/dist
 ```
 
-ローカルでは `http://localhost:8000/` を開きます。GitHub Pages では `web/app/dist/` の中身を
-`.nojekyll` ごと公開先に置きます。資産の参照は公開ルートからの相対パスなのでプロジェクトのサブパスにも置けます。
-統計の JSON、JS、WASM、許諾文を同梱し、Hugging Face から取得するのは埋め込みモデルだけです。
-デフォルトは q8（モデルの重みは約 23 MB）で、`?dtype=fp32` を付けると fp32 に切り替えられます。
-モデルはブラウザのキャッシュに保存され、キャッシュを消した場合などは再取得します。
+Open `http://localhost:8000/`. For GitHub Pages, publish the contents of `web/app/dist/`, including `.nojekyll`.
+The build uses relative asset paths and works under a project subpath.
 
-### Node で確かめる
+Your text never leaves the page. The build includes the World Bank data, JavaScript, WASM, license notices, and the q8 model.
+The browser loads the model from this site. The four model files total 23,685,047 bytes (about 24 MB).
+The browser reuses cached model files while the cache is available. The checker is free.
 
-モデルを Node の検証用キャッシュに取得します。モデルがある状態で以下の検証はオフラインで実行できます。
+The published app ships q8 only. The `?dtype=fp32` switch was removed to keep the download small.
+You can still run the fp32 comparison in Node.
+
+### Check with Node
+
+After building the app, run these checks offline.
 
 ```bash
-model_cache=web/.cache/hf/Xenova/all-MiniLM-L6-v2/main
-mkdir -p "$model_cache/onnx"
-for file in config.json tokenizer.json tokenizer_config.json onnx/model_quantized.onnx; do
-  curl -fL "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/$file" -o "$model_cache/$file" || break
-done
 npm --prefix web run test:app
 npm --prefix web run parity -- q8
 node web/test/extract_extra.mjs
 ```
 
-同じ URL の `onnx/model.onnx` も取得すると `npm --prefix web run parity -- fp32` を実行できます。
-`test:app` はビルド済みの HTML の文言、注釈付き本文と付箋の移動先、編集、モデルの進捗表示を Node で検証します。
+`test:app` checks the built HTML copy, the links between numbers and verdict notes, editing, and the model progress display.
+For fp32 parity, also download `onnx/model.onnx` from the same Hugging Face model into the local model cache,
+then run `npm --prefix web run parity -- fp32`.
 
-## q8 の検証
+## q8 test results
 
-公開ページと同じ Transformers.js と単一スレッドの ONNX Runtime Web（WASM）を Node で使用しました。
-`node web/test/parity.mjs q8 --calibrate` で `eval/testset.jsonl` の train 760 件だけを使い、
-0.340〜0.420 を 0.001 刻みで探索しました。Python MAIN との判定一致数が最多になる候補を選び、
-同数なら `gold_pp` 正解数、従来の 0.38 への近さ、閾値の小さい順で決めました。選んだ閾値は **0.37** です。
-この値を固定したあとに heldout 190 件を一度測りました。
+The Node test uses the same Transformers.js and single-threaded ONNX Runtime Web (WASM) as the published app.
+`node web/test/parity.mjs q8 --calibrate` tested thresholds from 0.340 to 0.420 in steps of 0.001
+on the 760 training claims in `eval/testset.jsonl`. It chose the threshold that agreed most often with Python MAIN.
+Ties were resolved by accuracy against `gold_pp`, then by closeness to 0.38, then by choosing the lower threshold.
+The chosen threshold was **0.37**. The test measured the 190 held-out claims once after fixing it.
 
-| split | `gold_pp` と一致 | Python MAIN と一致 |
+| Split | Agrees with `gold_pp` | Agrees with Python MAIN |
 |---|---:|---:|
-| train | 749/760（98.55%） | 748/760（98.42%） |
-| heldout | 142/190（74.74%） | 187/190（98.42%） |
-| 全体 | 891/950（93.79%） | 935/950（98.42%） |
+| Training | 749/760 (98.55%) | 748/760 (98.42%) |
+| Held out | 142/190 (74.74%) | 187/190 (98.42%) |
+| All | 891/950 (93.79%) | 935/950 (98.42%) |
 
-従来の 0.38 での train は `gold_pp` と 735/760、Python MAIN と 734/760 が一致。
-0.37 で抽出は 950/950 件一致し、初期化後、語句のキャッシュを使った評価は平均 1.43 ms/件でした。
-評価で使ったのは各文の最初の主張です。実機ブラウザでの表示、読み上げ、初回取得時間は未確認です。
-[判定の内訳と不一致の例](test/parity_results_q8.md)
+At the previous threshold of 0.38, q8 agreed with `gold_pp` on 735/760 training claims and with Python MAIN on 734/760.
+At 0.37, extraction agreed on 950/950 sentences, and the check averaged 1.43 ms per item after startup with the phrase cache.
+Verdict comparisons use the first claim in each sentence. Screen-reader behavior and first-load time on the published site are unverified.
+[Result details and examples of differences](test/parity_results_q8.md)
 
 ## Files
 
@@ -155,8 +161,8 @@ cross-origin isolation is needed).
   (`llm_parse`, `check_parsed`), the TSVer store (`series.py`), the TF-IDF matcher, the CLI and the MCP server are not ported.
 - 12 indicators, years 2000-2023 in the snapshot (World Bank API, `lastupdated` 2026-11-11 in the snapshot, CC BY 4.0, not
   endorsed by the World Bank). A claim outside that is "unknown".
-- Quantized (q8) weights move some match scores across the 0.38 line (see the table); use fp32 (90 MB) if exact agreement with Python
-  matters. Quantized results can depend on the runtime, as the historical measurements above show.
+- Quantized (q8) weights can move match scores across the threshold. Quantized results can also depend on the runtime.
+  The fp32 (90 MB) comparison is available in Node.
 - The browser and node runs use the same engine file; regexes use the `u` flag with `\p{L}\p{N}` where Python uses Unicode `\w`.
   JavaScript's `\b` is ASCII-only while Python's is Unicode, so a number glued to a non-ASCII letter may be handled differently;
   none occurred in the 974 sentences tried.
