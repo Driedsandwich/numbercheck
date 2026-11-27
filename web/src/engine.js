@@ -6,17 +6,19 @@
 //   const engine = await createEngine({ data, embed })
 //     data   the parsed wb_compact.json
 //     embed  async (texts: string[]) => number[][]   unit-length vectors (mean pooled, normalised)
-//   engine.extractClaims(text)        -> Claim[]      (same fields as the Python Claim.to_dict())
+//   engine.extractClaims(text)        -> Claim[]      (Python fields plus the UTF-16 span in text)
 //   engine.find(phrase, k=5)          -> Candidate[]  (embedding match)
 //   engine.checkClaim(claim)          -> Promise<Verdict>
 //   engine.checkText(text)            -> Promise<Verdict[]>
 // A Verdict has the same field names as the Python Verdict.to_dict():
 //   status, claim, official_value, official_year, indicator_id, indicator_name, definition,
-//   relative_difference, reason, source_url, match_score, country, threshold_kind, threshold_value, difference_pp
+//   relative_difference, reason, source_url, match_score, country, threshold_kind, threshold_value, difference_pp.
+//   Unknown verdicts also include a reason_code for UI translations.
 
 export const DEFAULT_TOLERANCE = 0.05;
 export const DEFAULT_PP_TOLERANCE = 2.0;
 export const DEFAULT_THRESHOLD = 0.38;          // same value as Python DEFAULT_THRESHOLDS["embed"]
+export const Q8_THRESHOLD = 0.37;              // calibrated for the app’s WASM backend
 
 const SCALES = { thousand: 1e3, million: 1e6, billion: 1e9, trillion: 1e12, k: 1e3, m: 1e6, mn: 1e6, bn: 1e9, tn: 1e12 };
 const SCALE_CANON = { k: "thousand", m: "million", mn: "million", bn: "billion", tn: "trillion" };
@@ -140,12 +142,42 @@ s
 `.split(/\s+/).filter(Boolean));
 const KEEP_FOR_METRIC = new Set(["total"]);
 
+// Keep UTF-16 offsets into the original input while applying the extractor's
+// normalization. The UI can then mark the exact occurrence of a repeated value.
+function replaceWithOffsets(text, offsets, pattern, replacement) {
+  let result = "";
+  const mapped = [];
+  let cursor = 0;
+  for (const match of text.matchAll(pattern)) {
+    result += text.slice(cursor, match.index) + replacement;
+    for (; cursor < match.index; cursor++) mapped.push(offsets[cursor]);
+    for (let i = 0; i < replacement.length; i++) mapped.push(offsets[cursor + i]);
+    cursor += match[0].length;
+  }
+  result += text.slice(cursor);
+  for (; cursor <= text.length; cursor++) mapped.push(offsets[cursor]);
+  return [result, mapped];
+}
+
 function sentences(text) {
-  let t = text.replace(/\bU\.S\.A?\.?/g, "US");
-  t = t.replace(/\bU\.K\./g, "UK");
-  t = t.trim().replace(/\s+/g, " ");
-  const parts = t.split(/(?<=[.!?])\s+(?=[A-Z"'(])|;\s+|\n+/);
-  return parts.map((p) => p.trim()).filter(Boolean);
+  let offsets = Array.from({ length: text.length + 1 }, (_, index) => index);
+  [text, offsets] = replaceWithOffsets(text, offsets, /\bU\.S\.A?\.?/g, "US");
+  [text, offsets] = replaceWithOffsets(text, offsets, /\bU\.K\./g, "UK");
+  [text, offsets] = replaceWithOffsets(text, offsets, /\s+/g, " ");
+  const leading = text.length - text.trimStart().length;
+  text = text.trim();
+  const parts = [];
+  let start = 0;
+  for (const separator of text.matchAll(/(?<=[.!?])\s+(?=[A-Z"'(])|;\s+|\n+/g)) {
+    parts.push([start, separator.index]);
+    start = separator.index + separator[0].length;
+  }
+  parts.push([start, text.length]);
+  return parts.flatMap(([from, to]) => {
+    const raw = text.slice(from, to);
+    const sentence = raw.trim();
+    return sentence ? [{ sentence, offset: leading + from + raw.length - raw.trimStart().length, offsets }] : [];
+  });
 }
 
 function findNumbers(s) {
@@ -212,7 +244,7 @@ export function claimToDict(c) { return { ...c, scaled_value: scaledValue(c) }; 
 
 function ruleExtract(text, table) {
   const claims = [];
-  for (const sent of sentences(text)) {
+  for (const { sentence: sent, offset, offsets } of sentences(text)) {
     const nums = findNumbers(sent);
     const years = nums.filter((n) => n.isYear);
     let values = nums.filter((n) => !n.isYear);
@@ -247,7 +279,8 @@ function ruleExtract(text, table) {
       let countryName = null, cid = null;
       if (segMentions.length) { cid = segMentions[0][2]; countryName = segMentions[0][3]; }
       claims.push(makeClaim({ raw: sent, value: v.value, unit: v.unit, scale: v.scale, country: countryName,
-        country_id: cid, year, metric: phrase, value_text: v.text }));
+        country_id: cid, year, metric: phrase, value_text: v.text,
+        span: [offsets[offset + v.start], offsets[offset + v.start + v.text.length]] }));
     });
   }
   return claims;
@@ -294,21 +327,21 @@ export async function createEngine({ data, embed, threshold = DEFAULT_THRESHOLD,
 
   async function checkClaim(claim) {
     const cdict = claimToDict(claim);
-    const unk = (reason, kw = {}) => ({ status: "unknown", claim: cdict, official_value: null, official_year: null,
-      indicator_id: null, indicator_name: null, definition: null, relative_difference: null, reason,
+    const unk = (reason_code, reason, kw = {}) => ({ status: "unknown", claim: cdict, official_value: null, official_year: null,
+      indicator_id: null, indicator_name: null, definition: null, relative_difference: null, reason, reason_code,
       source_url: null, match_score: null, country: claim.country, threshold_kind: null, threshold_value: null,
       difference_pp: null, ...kw });
-    if (!claim.country) return unk("no country found in the claim");
+    if (!claim.country) return unk("country_not_found", "no country found in the claim");
     if (claim.country_id === null || !ds.hasEntity(claim.country_id))
-      return unk(`country '${claim.country}' is not in the statistics snapshot`);
-    if (!claim.metric.trim()) return unk("no metric phrase found in the claim");
+      return unk("country_unavailable", `country '${claim.country}' is not in the statistics snapshot`);
+    if (!claim.metric.trim()) return unk("metric_not_found", "no metric phrase found in the claim");
 
     const cands = await find(claim.metric, 5);
     const thr = settings.threshold;
     const { tolerance, ppTolerance } = settings;
     if (!cands.length || cands[0].score < thr) {
       const best = cands.length ? ` (best: ${cands[0].indicator_id} at ${cands[0].score.toFixed(2)})` : "";
-      return unk(`metric '${claim.metric}' could not be matched to an indicator with enough confidence (threshold ${thr.toFixed(2)})${best}`,
+      return unk("indicator_unmatched", `metric '${claim.metric}' could not be matched to an indicator with enough confidence (threshold ${thr.toFixed(2)})${best}`,
         { match_score: cands.length ? cands[0].score : null });
     }
     let chosen = null;
@@ -318,7 +351,7 @@ export async function createEngine({ data, embed, threshold = DEFAULT_THRESHOLD,
     }
     if (chosen === null) {
       const c0 = cands[0];
-      return unk(`best indicator ${c0.indicator_id} ('${c0.indicator_name}') does not fit the claim's unit '${claim.unit || claim.scale}'`,
+      return unk("unit_mismatch", `best indicator ${c0.indicator_id} ('${c0.indicator_name}') does not fit the claim's unit '${claim.unit || claim.scale}'`,
         { indicator_id: c0.indicator_id, indicator_name: c0.indicator_name, definition: c0.definition,
           source_url: ds.sourceUrl(c0.indicator_id), match_score: c0.score });
     }
@@ -328,7 +361,7 @@ export async function createEngine({ data, embed, threshold = DEFAULT_THRESHOLD,
     let note = "", year, off;
     if (claim.year === null) {
       const lt = ds.latest(iid, claim.country_id);
-      if (lt === null) return unk("no data for this country and indicator in the snapshot", base);
+      if (lt === null) return unk("series_unavailable", "no data for this country and indicator in the snapshot", base);
       [year, off] = lt;
       note = `No year in the claim; used the latest available year (${year}). `;
     } else {
@@ -336,7 +369,7 @@ export async function createEngine({ data, embed, threshold = DEFAULT_THRESHOLD,
       off = ds.get(iid, claim.country_id, year);
       if (off === null) {
         const yr = ds.yearRange();
-        return unk(`no value for ${claim.country} in ${year} for ${iid} in the snapshot (snapshot years: ${yr[0]}-${yr[1]})`, base);
+        return unk("year_unavailable", `no value for ${claim.country} in ${year} for ${iid} in the snapshot (snapshot years: ${yr[0]}-${yr[1]})`, base);
       }
     }
     const sv = scaledValue(claim);

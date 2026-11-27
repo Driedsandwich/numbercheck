@@ -7,9 +7,14 @@
   "scripts": {
     "build-data": "python3 -I tools/build_compact.py",
     "parity": "node test/parity.mjs",
-    "serve": "node demo/serve.mjs"
+    "serve": "node demo/serve.mjs",
+    "build:app": "node tools/build_app.mjs",
+    "test:app": "node --test test/app.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
   }
 }

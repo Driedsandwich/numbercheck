@@ -7,7 +7,13 @@ export async function makeEmbedder(transformers, { dtype = "fp32", device, progr
   const opts = { dtype };
   if (device) opts.device = device;
   if (progress_callback) opts.progress_callback = progress_callback;
-  const extractor = await transformers.pipeline("feature-extraction", MODEL_ID, opts);
+  // Load the known model and tokenizer directly, without the pipeline's
+  // up-front pass to probe the sizes of all files.
+  const [tokenizer, model] = await Promise.all([
+    transformers.AutoTokenizer.from_pretrained(MODEL_ID, { progress_callback }),
+    transformers.AutoModel.from_pretrained(MODEL_ID, opts),
+  ]);
+  const extractor = new transformers.FeatureExtractionPipeline({ task: "feature-extraction", tokenizer, model });
   const embed = async (texts) => {
     const out = [];
     for (const t of texts) {                      // one by one: no padding, same result as a batch

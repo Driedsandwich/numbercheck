@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>numbercheck — 文の中の数を公式統計と照らす</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="page">
+    <header class="masthead">
+      <span class="wordmark">numbercheck</span>
+      <a class="agent-link" href="./agents.html" lang="en">For AI agents</a>
+    </header>
+
+    <main>
+      <div class="intro">
+        <h1>文の中の数を<br class="title-break">公式の統計と照らす。</h1>
+        <p>英語の記事や課題に出てくる数を、世界銀行の公開統計で確かめます。</p>
+        <p class="privacy">この頁は文を外へ送りません（最初にモデルを 1 回だけ取りに行きます）・お金はかかりません。</p>
+      </div>
+
+      <div class="workspace">
+        <section class="document" aria-labelledby="document-title">
+          <div class="document-header">
+            <h2 id="document-title"><label for="claim-text">確かめたい文</label></h2>
+            <div class="actions">
+              <button id="edit" class="edit" type="button" hidden>文を編集</button>
+              <button id="check" class="check" type="button" lang="en" disabled>Check</button>
+            </div>
+          </div>
+          <p id="example-guide" class="guide">下の文は例。自分の文を貼ってください。</p>
+          <div class="document-body" id="document-body">
+            <textarea id="claim-text" lang="en" rows="9" aria-describedby="example-guide" spellcheck="false" autocomplete="off" autocapitalize="off">Romania's income per person stood at $8,930 in 2012.
+
+According to official data, percentage of the population living in urban areas in Venezuela reached 98.1% in 2021.
+
+The number of airports for Uzbekistan in 2023 was approximately 18,760.</textarea>
+            <div id="annotated-text" class="annotated" lang="en" hidden></div>
+          </div>
+          <p id="operation-status" class="operation-status" role="status" aria-live="polite"></p>
+          <div id="loading" class="loading" hidden>
+            <label for="model-progress">モデルを取得中</label>
+            <progress id="model-progress"></progress>
+            <span id="model-progress-value" aria-hidden="true"></span>
+          </div>
+          <noscript><p class="operation-status">この頁で文を確認するには JavaScript を有効にしてください。</p></noscript>
+        </section>
+
+        <aside id="results" class="margin" aria-labelledby="results-title" hidden>
+          <h2 id="results-title">確認結果</h2>
+          <p id="empty-result" hidden>確認できる数の主張が見つかりませんでした。</p>
+          <ol id="notes" class="notes" role="list"></ol>
+        </aside>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <span lang="en">Data: World Bank Open Data (CC BY 4.0). Not endorsed by the World Bank.</span>
+      <a href="./THIRD_PARTY_NOTICES.txt" lang="en">Third-party notices</a>
+    </footer>
+  </div>
+
+  <template id="unknown-reasons">
+    <p data-reason="country_not_found">国が分からないため、照らせません。</p>
+    <p data-reason="country_unavailable">この国のデータが収録されていません。</p>
+    <p data-reason="metric_not_found">何の数を述べているか特定できません。</p>
+    <p data-reason="indicator_unmatched">対応する公式の系列が見つかりません。</p>
+    <p data-reason="unit_mismatch">指標の単位と文の単位が合いません。</p>
+    <p data-reason="series_unavailable">この国の公式の系列がありません。</p>
+    <p data-reason="year_unavailable">その年の値がありません。</p>
+  </template>
+
+  <template id="verdict-note">
+    <li class="note" tabindex="-1">
+      <h3 class="note-title">
+        <a class="note-back" aria-label="文中の数へ戻る"></a>
+        <span class="status">
+          <span class="status-icon" aria-hidden="true"></span>
+          <span lang="en" data-field="status"></span>
+          <span data-field="summary"></span>
+        </span>
+      </h3>
+      <p class="unknown-reason" data-field="unknown"></p>
+      <p class="difference" data-field="difference"></p>
+      <dl class="details">
+        <dt>文の値</dt><dd data-field="claim" lang="en"></dd>
+        <dt>公式の値</dt><dd data-field="official"></dd>
+        <dt>年</dt><dd data-field="year"></dd>
+        <dt>指標</dt><dd data-field="indicator" lang="en"></dd>
+      </dl>
+      <p class="source"><span>出典</span><a rel="noreferrer" data-field="url" lang="en"></a><span data-field="no-source">URL 未特定</span></p>
+    </li>
+  </template>
+
+  <template id="difference-points"><span lang="en">percentage points</span>（割合の差）</template>
+</body>
+</html>

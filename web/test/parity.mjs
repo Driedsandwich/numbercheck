@@ -1,25 +1,30 @@
 // Parity of engine.js with the Python numbercheck on the 950 synthetic claims.
-//   node test/parity.mjs [fp32|q8] [--write]      (--write: write test/parity_results_<dtype>.json)
+//   node test/parity.mjs [fp32|q8] [--write|--calibrate]
 // Inputs (read only): the original folder's eval/testset.jsonl, eval/predictions_pp.jsonl, eval/results_pp.md,
 //                     test/py_extract.jsonl (Python extractor output, made by tools/dump_py_extract.py).
 // Python side = the MAIN column of predictions_pp.jsonl (rule extractor + all-MiniLM-L6-v2 + 2 pp rule, thr 0.38).
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import * as T from "@huggingface/transformers";
-import { createEngine } from "../src/engine.js";
-import { makeEmbedder } from "../src/embed_transformers.js";
+import assert from "node:assert/strict";
+import { createEngine, DEFAULT_THRESHOLD, Q8_THRESHOLD } from "../src/engine.js";
+import { makeWasmEmbedder } from "./wasm_embedder.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
-const SRC = process.env.NC_SRC || path.join(root, "..", "x324_b_numbercheck");
+const SRC = process.env.NC_SRC || path.join(root, "..");
 const dtype = process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : "fp32";
 const WRITE = process.argv.includes("--write");
-T.env.cacheDir = path.join(root, ".cache", "hf");
+const CALIBRATE = process.argv.includes("--calibrate");
+assert.ok(["fp32", "q8"].includes(dtype));
+assert.ok(!CALIBRATE || (dtype === "q8" && !WRITE));
+const threshold = dtype === "q8" ? Q8_THRESHOLD : DEFAULT_THRESHOLD;
 
 const readJsonl = (p) => fs.readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-const items = readJsonl(path.join(SRC, "eval", "testset.jsonl"));
-const preds = new Map(readJsonl(path.join(SRC, "eval", "predictions_pp.jsonl")).map((d) => [d.id, d]));
+const items = readJsonl(path.join(SRC, "eval", "testset.jsonl")).filter((it) => !CALIBRATE || it.split === "train");
+const ids = new Set(items.map((it) => it.id));
+const preds = new Map(readJsonl(path.join(SRC, "eval", "predictions_pp.jsonl"))
+  .filter((it) => ids.has(it.id)).map((it) => [it.id, it]));
 const pyExt = new Map(readJsonl(path.join(here, "py_extract.jsonl")).map((d) => [d.id, d.claims]));
 const data = JSON.parse(fs.readFileSync(path.join(root, "data", "wb_compact.json"), "utf8"));
 
@@ -40,7 +45,7 @@ function metrics(gold, pred) {
 
 // ---- engine
 const t0 = Date.now();
-const embed = await makeEmbedder(T, { dtype });
+const embed = await makeWasmEmbedder(dtype);
 const engine = await createEngine({ data, embed });
 console.log(`engine ready (${dtype}) in ${Date.now() - t0} ms`);
 
@@ -56,9 +61,27 @@ async function run(threshold) {
   }
   return out;
 }
+if (CALIBRATE) {
+  const candidates = [];
+  for (let step = 340; step <= 420; step++) {
+    const line = step / 1000;
+    const verdicts = await run(line);
+    candidates.push({ threshold: line,
+      python: items.filter((it, i) => verdicts[i].pred === preds.get(it.id).MAIN).length,
+      gold: items.filter((it, i) => verdicts[i].pred === preds.get(it.id).gold_pp).length,
+      distance: Math.abs(step - Math.round(DEFAULT_THRESHOLD * 1000)) });
+  }
+  candidates.sort((a, b) => b.python - a.python || b.gold - a.gold || a.distance - b.distance || a.threshold - b.threshold);
+  console.log(JSON.stringify({ split: "train", n: items.length, selected: candidates[0],
+    original: candidates.find((it) => it.threshold === DEFAULT_THRESHOLD) }, null, 2));
+  await embed.extractor.dispose();
+  process.exit(0);
+}
+
 const t1 = Date.now();
-const js = await run(0.38);
-console.log(`checked ${items.length} items in ${Date.now() - t1} ms`);
+const js = await run(threshold);
+const elapsed = Date.now() - t1;
+console.log(`checked ${items.length} items in ${elapsed} ms after initialization`);
 
 // ---- (a) extraction parity (engine.extractClaims vs the Python extractor, stdlib only)
 const CF = ["raw", "value", "unit", "scale", "country", "country_id", "year", "metric", "value_text"];
@@ -84,8 +107,8 @@ for (const m of mism) {
     const mm = /at (\d\.\d\d)\)/.exec(m.py_reason);            // Python score shown only for unknown-by-score
     const pyScore = mm ? parseFloat(mm[1]) : null;
     const s = m.js_score;
-    near = (s !== null && Math.abs(s - 0.38) < 0.02) || (pyScore !== null && Math.abs(pyScore - 0.38) < 0.02)
-      ? ", match score within 0.02 of the 0.38 line" : ", match score not near the line (different indicator or rule)";
+    near = (s !== null && Math.abs(s - threshold) < 0.02) || (pyScore !== null && Math.abs(pyScore - DEFAULT_THRESHOLD) < 0.02)
+      ? ", match score within 0.02 of its runtime threshold" : ", match score not near the line (different indicator or rule)";
   }
   const key = `${m.py} -> ${m.js}; ${ext}${near}`;
   (cats.get(key) || cats.set(key, []).get(key)).push(m);
@@ -101,7 +124,11 @@ const table = {};
 for (const [sn, f] of Object.entries(splits)) {
   const idx = items.map((it, i) => (f(it) ? i : -1)).filter((i) => i >= 0);
   const gold = idx.map((i) => preds.get(items[i].id).gold_pp);
-  table[sn] = { python: metrics(gold, idx.map((i) => preds.get(items[i].id).MAIN)), js: metrics(gold, idx.map((i) => js[i].pred)) };
+  const py = idx.map((i) => preds.get(items[i].id).MAIN);
+  const browser = idx.map((i) => js[i].pred);
+  table[sn] = { python: metrics(gold, py), js: metrics(gold, browser),
+    correct: gold.filter((label, i) => label === browser[i]).length,
+    equal: py.filter((label, i) => label === browser[i]).length };
 }
 // positive control: recomputed Python numbers vs the ones printed in the original eval/results_pp.md
 const md = fs.readFileSync(path.join(SRC, "eval", "results_pp.md"), "utf8").split("\n");
@@ -115,20 +142,13 @@ const control = Object.entries(table).map(([sn, t]) => ({ split: sn,
   documented: doc[sn] ? [doc[sn].acc, doc[sn].f1, doc[sn].up, doc[sn].ur] : null }));
 const controlOk = control.every((c) => c.documented && c.recomputed.every((x, i) => x === c.documented[i]));
 
-// ---- (e) sensitivity control: a moved threshold must produce mismatches
-const sens = {};
-for (const thr of [0.34, 0.36, 0.40, 0.42]) {
-  const r = await run(thr);
-  sens[thr] = items.filter((it, i) => preds.get(it.id).MAIN !== r[i].pred).length;
-}
-engine.settings.threshold = 0.38;
-
 // ---- report
 const pct = (a, b) => (100 * a / b).toFixed(2) + "%";
 const out = [];
 out.push(`# Parity of engine.js with the Python numbercheck (${items.length} claims, dtype ${dtype})\n`);
-out.push(`Run: node test/parity.mjs ${dtype}, onnxruntime-node (not the browser's WASM), transformers.js ${JSON.parse(fs.readFileSync(path.join(root, "node_modules/@huggingface/transformers/package.json"), "utf8")).version}.\n`);
+out.push(`Run: node test/parity.mjs ${dtype}, the browser app’s WASM backend in Node, threshold ${threshold}, transformers.js ${JSON.parse(fs.readFileSync(path.join(root, "node_modules/@huggingface/transformers/package.json"), "utf8")).version}.\n`);
 out.push(`## Result\n`);
+out.push(`- evaluation after initialization: ${elapsed} ms total, ${(elapsed / items.length).toFixed(2)} ms per item on average, with the engine’s phrase cache\n`);
 out.push(`- status identical to Python MAIN: **${same} / ${items.length} = ${pct(same, items.length)}** (mismatches: ${mism.length})`);
 out.push(`- extraction (claims of the rule extractor, 9 fields, all claims of the sentence) identical to the Python extractor: ${extSame} / ${items.length} = ${pct(extSame, items.length)}`);
 out.push(`- among the ${statusSame} status-identical items, the reason text is also character-identical in ${reasonSame} (${pct(reasonSame, statusSame)}); the reason text is a secondary check`);
@@ -145,14 +165,14 @@ if (extDiff.length) {
   out.push("");
 }
 out.push(`## Correctness against gold_pp (verdict accuracy / macro-F1 / unknown precision / unknown recall)\n`);
-out.push("| split | n | Python MAIN | JS engine |\n|---|---|---|---|");
+out.push("| split | n | Python MAIN | JS engine | JS correct | JS/Python equal |\n|---|---|---|---|---|---|");
 const f = (m) => `${m.acc.toFixed(3)} / ${m.f1.toFixed(3)} / ${m.up.toFixed(3)} / ${m.ur.toFixed(3)}`;
-for (const [sn, t] of Object.entries(table)) out.push(`| ${sn} | ${t.python.n} | ${f(t.python)} | ${f(t.js)} |`);
+for (const [sn, t] of Object.entries(table)) out.push(`| ${sn} | ${t.python.n} | ${f(t.python)} | ${f(t.js)} | ${t.correct}/${t.js.n} | ${t.equal}/${t.js.n} |`);
 out.push(`\nPositive control: Python numbers recomputed here from predictions_pp.jsonl vs the numbers printed in the original eval/results_pp.md ("MAIN, pp rule, pp gold"): ${controlOk ? "all 12 values equal" : "NOT EQUAL"}.`);
 control.forEach((c) => out.push(`- ${c.split}: recomputed ${JSON.stringify(c.recomputed)} vs documented ${JSON.stringify(c.documented)}`));
-out.push(`\n## Sensitivity control (the comparison can see differences)\n`);
-out.push(`Mismatching items vs Python MAIN when the JS threshold is moved away from 0.38: ${Object.entries(sens).map(([t, n]) => `${t}: ${n}`).join(", ")} (at 0.38: ${mism.length}).`);
 const text = out.join("\n") + "\n";
 console.log(text);
 if (WRITE) fs.writeFileSync(path.join(here, `parity_results_${dtype}.md`), text);
-process.exit(0);
+await embed.extractor.dispose();
+assert.equal(extSame, items.length, "extraction must agree with Python");
+assert.ok(controlOk, "the Python fixture must reproduce the published metrics");

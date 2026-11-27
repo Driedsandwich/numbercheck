@@ -1,7 +1,14 @@
 # numbercheck
 
 Checks numeric claims in English text against a World Bank Open Data snapshot and says **unknown** when it
-cannot match a claim to a statistic. Core engine, CLI, MCP server and an evaluation harness (no web UI).
+cannot match a claim to a statistic. The browser prototype and the Python CLI and MCP server use the same snapshot.
+
+## Web 試作
+
+**無料・速い（初期化後は 1 件数ミリ秒）・文を外へ送らない・照らせない時は控える。**
+
+英語の文を貼って **Check** を押すと、本文中の数と右余白の付箋が同じ番号でつながります。
+配布用の静的サイトは `web/app/dist/` に生成します。[起動・GitHub Pages 掲載手順と q8 の検証結果](web/README.md#web-試作の起動と公開)
 
 ## Install and run
 
@@ -301,6 +308,12 @@ Wrong answers overall (MAIN, mappable, answered): 21.  Of these, series not amon
 - `h0071` (heldout, false_country): "Back in 2008, the share of people out of work across Venezuela was put at 2.5%."  gold = **inconsistent**, predicted = **unknown**.  Reason given: metric 'back share people out work across put' could not be matched to an indicator with enough confidence (threshold 0.38) (best: IT.NET.USER.ZS at 0.13)
 
 ## Known limitations
+
+### 効かない所
+
+取り置きの 190 件で、国の公式の値の表を全部渡した AI（Claude Opus）は 190/190・Haiku は 184/190 に対し、この道具は 139/190（答えた 90 件は全部正しく、答えられる主張の 36% を控えた）。実のファクトチェックの主張 304 件（TSVer）では 4 分の 3 に Unknown と答える
+
+ここでの 139/190 は Python 版の評価です。[ブラウザ試作の q8 評価](web/README.md#q8-の検証)
 
 - **Synthetic, templated claims are easier than real-world text.** All test sentences come from 15 templates with one
   claim each; real prose (several numbers, comparisons, ranges, demonyms, "doubled since 2000", pronouns) is mostly

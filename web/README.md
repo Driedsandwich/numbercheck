@@ -1,26 +1,61 @@
 # numbercheck-web
 
-The core of [numbercheck](../x324_b_numbercheck) as plain ES modules that run **in the browser (or node) only**: no server,
-no LLM, no API key. Your text is never sent anywhere. The only network traffic is the one-time download of the embedding
-model (`Xenova/all-MiniLM-L6-v2`, via transformers.js), and you can serve that file yourself.
+[numbercheck](../README.md) checks numeric claims in English against a snapshot of World Bank Open Data. The prototype
+in `app/` runs locally in the browser. It shows the supplied example before Check and displays the marked-up text and
+verdict notes after Check. The palette is defined by CSS custom properties in `app/styles.css`.
 
-It checks numeric claims in English text ("In 2020, life expectancy in Japan was 84.6 years.") against a World Bank snapshot
-(12 indicators, 266 entities, 2000-2023) and answers consistent / inconsistent / unknown with the official value, year and
-the indicator's URL. This folder holds the engine and a provisional test page only; the real screen is decided separately.
+## Web 試作の起動と公開
 
-## Run
+リポジトリのルートで実行します（Node.js と npm が必要です）。
 
 ```bash
-npm install                         # transformers.js (onnxruntime inside); needs network once
-python3 -I tools/build_compact.py   # only to rebuild data/wb_compact.json from ../x324_b_numbercheck (read only)
-node test/parity.mjs fp32           # 950 claims vs Python; add --write to write test/parity_results_fp32.md
-node test/parity.mjs q8
-node test/extract_extra.mjs         # extraction on 24 hand-written sentences vs Python
-node demo/serve.mjs 8931 &          # then open http://127.0.0.1:8931/demo/index.html
-node test/demo_check.mjs q8         # headless Chrome opens the demo and waits for a verdict (see "Demo")
+npm --prefix web ci --ignore-scripts
+npm --prefix web run build:app
+python3 -m http.server --directory web/app/dist
 ```
-`?dtype=fp32|q8` (default q8), `?auto=1#q=<sentence>` (test hook: run at once; the sentence is in the #fragment, which the browser never sends to a server, so do not put it in the query string), `?local=1` (take the model from `/models/`, i.e. `.cache/hf`,
-instead of huggingface.co). The page needs http(s) (import map and fetch); it does not work from `file://`.
+
+ローカルでは `http://localhost:8000/` を開きます。GitHub Pages では `web/app/dist/` の中身を
+`.nojekyll` ごと公開先に置きます。資産の参照は公開ルートからの相対パスなのでプロジェクトのサブパスにも置けます。
+統計の JSON、JS、WASM、許諾文を同梱し、Hugging Face から取得するのは埋め込みモデルだけです。
+デフォルトは q8（モデルの重みは約 23 MB）で、`?dtype=fp32` を付けると fp32 に切り替えられます。
+モデルはブラウザのキャッシュに保存され、キャッシュを消した場合などは再取得します。
+
+### Node で確かめる
+
+モデルを Node の検証用キャッシュに取得します。モデルがある状態で以下の検証はオフラインで実行できます。
+
+```bash
+model_cache=web/.cache/hf/Xenova/all-MiniLM-L6-v2/main
+mkdir -p "$model_cache/onnx"
+for file in config.json tokenizer.json tokenizer_config.json onnx/model_quantized.onnx; do
+  curl -fL "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/$file" -o "$model_cache/$file" || break
+done
+npm --prefix web run test:app
+npm --prefix web run parity -- q8
+node web/test/extract_extra.mjs
+```
+
+同じ URL の `onnx/model.onnx` も取得すると `npm --prefix web run parity -- fp32` を実行できます。
+`test:app` はビルド済みの HTML の文言、注釈付き本文と付箋の移動先、編集、モデルの進捗表示を Node で検証します。
+
+## q8 の検証
+
+公開ページと同じ Transformers.js と単一スレッドの ONNX Runtime Web（WASM）を Node で使用しました。
+`node web/test/parity.mjs q8 --calibrate` で `eval/testset.jsonl` の train 760 件だけを使い、
+0.340〜0.420 を 0.001 刻みで探索しました。Python MAIN との判定一致数が最多になる候補を選び、
+同数なら `gold_pp` 正解数、従来の 0.38 への近さ、閾値の小さい順で決めました。選んだ閾値は **0.37** です。
+この値を固定したあとに heldout 190 件を一度測りました。
+
+| split | `gold_pp` と一致 | Python MAIN と一致 |
+|---|---:|---:|
+| train | 749/760（98.55%） | 748/760（98.42%） |
+| heldout | 142/190（74.74%） | 187/190（98.42%） |
+| 全体 | 891/950（93.79%） | 935/950（98.42%） |
+
+従来の 0.38 での train は `gold_pp` と 735/760、Python MAIN と 734/760 が一致。
+0.37 で抽出は 950/950 件一致し、初期化後、語句のキャッシュを使った評価は平均 1.43 ms/件でした。
+評価で使ったのは各文の最初の主張です。実機ブラウザでの表示、読み上げ、初回取得時間は未確認です。
+[判定の内訳と不一致の例](test/parity_results_q8.md)
 
 ## Files
 
@@ -31,7 +66,8 @@ instead of huggingface.co). The page needs http(s) (import map and fetch); it do
 | `tools/dump_py_extract.py` | dumps the Python extractor's claims (stdlib only) for the parity tests |
 | `src/engine.js` | extract + match + verify (no bare imports; the embedder is injected) |
 | `src/embed_transformers.js` | embedder on transformers.js (mean pooling, normalised) |
-| `test/parity.mjs`, `test/parity_results*.md` | 950-claim parity with Python (`parity_results_{fp32,q8}.md` are written by `parity.mjs --write`; `parity_results.md` is those two put together with `cat` plus a header) |
+| `app/`, `tools/build_app.mjs` | Web prototype and static site build |
+| `test/app.mjs`, `test/parity.mjs` | Node checks for the app and 950-claim parity with Python |
 | `test/branch_coverage.mjs` | which verify branches the 950 claims reach (from the Python reasons) |
 | `test/extract_extra.mjs`, `extra_sentences.txt` | extraction parity on sentences the synthetic set lacks |
 | `test/browser_parity.html`, `browser_compare.mjs`, `browser_{fp32,q8}.json` | the same 950 claims run inside Chrome (WASM) |
@@ -70,7 +106,7 @@ latest year, unknown when country / indicator / value cannot be found. `embed` i
 The model is the large part. The wasm file is also large; after the first visit the browser caches the model (transformers.js
 uses the Cache API).
 
-## Agreement with the Python version (measured 2026-11-24, 950 synthetic claims, `eval/testset.jsonl`)
+## Historical parity measurements (2026-11-24, before calibration for the Web prototype)
 
 Python side = column MAIN of `eval/predictions_pp.jsonl` (first extracted claim, threshold 0.38, 2 pp rule). Details and
 examples: `test/parity_results.md`.
@@ -120,13 +156,11 @@ cross-origin isolation is needed).
 - 12 indicators, years 2000-2023 in the snapshot (World Bank API, `lastupdated` 2026-11-11 in the snapshot, CC BY 4.0, not
   endorsed by the World Bank). A claim outside that is "unknown".
 - Quantized (q8) weights move some match scores across the 0.38 line (see the table); use fp32 (90 MB) if exact agreement with Python
-  matters. In the browser, WASM q8 differs from node q8 (28 vs 4 differences), so q8 results depend on the runtime.
+  matters. Quantized results can depend on the runtime, as the historical measurements above show.
 - The browser and node runs use the same engine file; regexes use the `u` flag with `\p{L}\p{N}` where Python uses Unicode `\w`.
   JavaScript's `\b` is ASCII-only while Python's is Unicode, so a number glued to a non-ASCII letter may be handled differently;
   none occurred in the 974 sentences tried.
 - Rounding in the `reason` text uses `toFixed`, Python uses round-half-even on the exact binary value; they can differ in
   an exact tie (none seen: reason text identical in 950/950 with fp32).
-- The demo defaults to q8 (23 MB) because fp32 is 90 MB; in the browser q8 reproduced the Python status in 922/950 and fp32 in 950/950 (see the table). The default is a choice for the owner to make; `?dtype=fp32` selects the exact one.
-- Leftover files that could not be deleted here: `demo/dump_q8.html`, `demo/dump_q8.err` (a failed first attempt with `--dump-dom`), `demo/serve.log`, `test/debug_tokenizer.html`, the Chrome profiles in `.cache/`.
 - `build_compact.py` imports `numbercheck.extract` / `numbercheck.data` from the Python project to take the alias table as it is
   (so the country table cannot drift); it needs that folder, not numpy or torch.
