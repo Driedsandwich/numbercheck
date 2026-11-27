@@ -18,13 +18,13 @@ test("required HTML copy and links", async () => {
   const { document, Node } = open(html).window;
   const reasons = [...document.querySelector("#unknown-reasons").content.querySelectorAll("[data-reason]")];
   const expectedReasons = {
-    country_not_found: "Could not identify the country.",
-    country_unavailable: "The dataset has no data for this country.",
-    metric_not_found: "Could not tell what the number measures.",
-    indicator_unmatched: "Could not find matching official data.",
-    unit_mismatch: "The claim and the indicator use different units.",
-    series_unavailable: "No official data for this indicator in this country.",
-    year_unavailable: "No value is available for that year.",
+    country_not_found: "Country not recognized",
+    country_unavailable: "No matching official series",
+    metric_not_found: "No matching official series",
+    indicator_unmatched: "No matching official series",
+    unit_mismatch: "No matching official series",
+    series_unavailable: "No matching official series",
+    year_unavailable: "No value for that year",
   };
   const modelFiles = ["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_quantized.onnx"];
   const sizes = await Promise.all(modelFiles.map(async (file) =>
@@ -36,14 +36,16 @@ test("required HTML copy and links", async () => {
     ["privacy", privacy.startsWith(`Your text never leaves this page. The model is loaded from this site once (about ${totalMB} MB).`)],
     ["free", privacy.endsWith(" Free.")],
     ["example guide", document.querySelector("#example-guide").textContent === "The text below is an example. Paste your own text."],
-    ["percentage points", document.querySelector("#difference-points").content.textContent === "percentage points (pp)"],
-    ["For AI agents", document.querySelector('a[href="./agents.html"]')?.textContent === "For AI agents"],
+    ["Match rule", document.querySelector("#match-rule").textContent === "Match = within 2 percentage points for % indicators, within 5% otherwise"],
+    ["For AI agents", document.querySelector('a[href="./agents.html"]')?.textContent === "For AI agents: API / MCP"],
     ["data attribution", document.querySelector("footer").textContent.includes(attribution)],
     ["notices link", document.querySelectorAll('footer a[href="./THIRD_PARTY_NOTICES.txt"]').length === 1],
     ["progress has a label", document.querySelector('label[for="model-progress"]')?.textContent === "Loading the model"],
-    ["single Check above the text", document.querySelectorAll("#check").length === 1
-      && Boolean(document.querySelector("#check").compareDocumentPosition(document.querySelector("#claim-text"))
+    ["single Check below the text", document.querySelectorAll("#check").length === 1
+      && Boolean(document.querySelector("#claim-text").compareDocumentPosition(document.querySelector("#check"))
         & Node.DOCUMENT_POSITION_FOLLOWING)],
+    ["Check privacy", document.querySelector("#check").getAttribute("aria-describedby") === "check-privacy"
+      && document.querySelector("#check-privacy").textContent === "Your text stays here."],
     ["results initially hidden", document.querySelector("#results").hidden && !document.querySelector("#notes").children.length],
   ];
   for (const [name, passed] of checks) assert.ok(passed, name);
@@ -99,8 +101,20 @@ test("q8 example, asynchronous API, annotation links, and editing", async (t) =>
   assert.equal(noteList.children.length, verdicts.length);
   const statuses = Array.from(noteList.querySelectorAll('[data-field="status"]'), (field) => field.textContent);
   assert.deepEqual(statuses, ["Match", "Mismatch", "Unknown"]);
-  assert.match(noteList.children[1].textContent, /8\.92 percentage points \(pp\)/);
-  assert.match(noteList.children[2].textContent, /Could not find matching official data\./);
+  const field = (i, name) => noteList.children[i].querySelector(`[data-field="${name}"]`);
+  assert.equal(field(0, "difference-label").textContent, "Relative difference");
+  assert.equal(field(0, "difference-value").textContent, "<0.01%");
+  assert.equal(field(1, "difference-value").textContent, "8.92 pp");
+  assert.equal(field(1, "difference-label").textContent, "Difference in percentage points");
+  assert.equal(field(2, "unknown").textContent, "No matching official series");
+  assert.equal(field(2, "difference").hidden, true);
+  assert.equal(field(0, "official").textContent, "US$ 8,930");
+  assert.equal(field(0, "official").title, `US$ ${verdicts[0].official_value}`);
+  assert.equal(field(1, "official").textContent, "89.2%");
+  assert.equal(field(1, "official").title, `${verdicts[1].official_value}%`);
+  assert.equal(field(2, "official").textContent, "—");
+  assert.equal(document.querySelector("#match-rule").hidden, false);
+  assert.equal(document.querySelector("#edit").hidden, false);
   assert.equal(noteList.children[2].querySelector('[data-field="url"]').hidden, true);
 
   verdicts.forEach((v, i) => {
@@ -125,6 +139,8 @@ test("q8 example, asynchronous API, annotation links, and editing", async (t) =>
   assert.equal(document.activeElement, input);
   assert.equal(input.value, example);
   assert.ok(results.hidden);
+  assert.ok(document.querySelector("#match-rule").hidden);
+  assert.ok(document.querySelector("#edit").hidden);
 
   input.value = "No numbers here.";
   input.dispatchEvent(new window.Event("input"));
@@ -132,6 +148,7 @@ test("q8 example, asynchronous API, annotation links, and editing", async (t) =>
   button.click();
   await setImmediate();
   assert.equal(document.querySelector("#empty-result").hidden, false);
+  assert.equal(document.querySelector("#match-rule").hidden, true);
   assert.equal(noteList.children.length, 0);
 });
 
