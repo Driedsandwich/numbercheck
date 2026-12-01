@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>For AI agents — numbercheck</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="masthead">
+      <a class="wordmark" href="./index.html">numbercheck</a>
+      <a class="agent-link" href="./index.html">Back to the checker</a>
+    </header>
+    <main class="agent-doc">
+      <h1>For AI agents</h1>
+
+      <section aria-labelledby="cli">
+        <h2 id="cli">Python CLI</h2>
+        <p>Install from the repository root. <code>find</code> returns possible indicators, and <code>check</code> returns a verdict for each numeric claim. Both return JSON.</p>
+        <pre><code>python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+numbercheck find "income per person"
+numbercheck check "Romania's income per person stood at \$8,930 in 2012."</code></pre>
+      </section>
+
+      <section aria-labelledby="mcp">
+        <h2 id="mcp">Python MCP (stdio)</h2>
+        <p>Set your MCP client’s local server command to <code>numbercheck-mcp</code> from the same Python environment as the CLI.</p>
+        <pre><code>{
+  "mcpServers": {
+    "numbercheck": {
+      "command": "/absolute/path/to/.venv/bin/numbercheck-mcp"
+    }
+  }
+}</code></pre>
+        <dl>
+          <dt><code>find_indicator(phrase)</code></dt>
+          <dd>Returns possible indicators with confidence scores and definitions. <code>{"phrase":"income per person"}</code></dd>
+          <dt><code>check_claim(text)</code></dt>
+          <dd>Checks numeric claims in the text and returns a verdict for each. <code>{"text":"Romania's income per person stood at $8,930 in 2012."}</code></dd>
+        </dl>
+      </section>
+
+      <section aria-labelledby="browser">
+        <h2 id="browser">Browser JavaScript</h2>
+        <p>Call <code>window.numbercheck.check(text)</code> on the checker page. It waits for the model and returns a <code>Promise</code> with a verdict for each claim without updating the page.</p>
+        <pre><code>const verdicts = await window.numbercheck.check(
+  "Romania's income per person stood at $8,930 in 2012."
+);</code></pre>
+        <p>The <code>status</code> is <code>consistent</code> (Match), <code>inconsistent</code> (Mismatch), or <code>unknown</code> (Unknown). Each verdict includes <code>claim.span</code>, the number’s range in the original text. When available, it also includes <code>official_value</code>, <code>official_year</code>, <code>indicator_name</code>, and <code>source_url</code>. The result is an empty array if there are no numeric claims to check.</p>
+      </section>
+    </main>
+    <footer class="footer">
+      <span>Data: World Bank Open Data (CC BY 4.0). Not endorsed by the World Bank.</span>
+      <a href="./THIRD_PARTY_NOTICES.txt">Third-party notices</a>
+    </footer>
+  </div>
+</body>
+</html>

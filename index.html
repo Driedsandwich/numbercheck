@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>numbercheck — Check numbers against official data</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="page">
+    <header class="masthead">
+      <span class="wordmark">numbercheck</span>
+      <a class="agent-link" href="./agents.html">For AI agents: API / MCP</a>
+    </header>
+
+    <main>
+      <div class="intro">
+        <h1>Check numbers against official data</h1>
+        <p>Check numbers in English articles and assignments using World Bank Open Data.</p>
+        <p class="privacy">Your text never leaves this page. The model is loaded from this site once (about 24 MB). Free.</p>
+      </div>
+
+      <div class="workspace">
+        <section class="document" aria-labelledby="document-title">
+          <h2 id="document-title"><label for="claim-text">Text to check</label></h2>
+          <p id="example-guide" class="guide">The text below is an example. Paste your own text.</p>
+          <div class="document-body" id="document-body">
+            <textarea id="claim-text" rows="6" aria-describedby="example-guide" spellcheck="false" autocomplete="off" autocapitalize="off">Romania's income per person stood at $8,930 in 2012.
+
+According to official data, percentage of the population living in urban areas in Venezuela reached 98.1% in 2021.
+
+The number of airports for Uzbekistan in 2023 was approximately 18,760.</textarea>
+            <div id="annotated-text" class="annotated" hidden></div>
+          </div>
+          <div class="actions">
+            <button id="check" class="check" type="button" aria-describedby="check-privacy" disabled>Check</button>
+            <p id="check-privacy">Your text stays here.</p>
+            <button id="edit" class="edit" type="button" hidden>Edit text</button>
+          </div>
+          <p id="operation-status" class="operation-status" role="status" aria-live="polite"></p>
+          <div id="loading" class="loading" hidden>
+            <label for="model-progress">Loading the model</label>
+            <progress id="model-progress"></progress>
+            <span id="model-progress-value" aria-hidden="true"></span>
+          </div>
+          <noscript><p class="operation-status">Enable JavaScript to check text on this page.</p></noscript>
+        </section>
+
+        <p id="match-rule" class="match-rule" hidden>Match = within 2 percentage points for % indicators, within 5% otherwise</p>
+        <aside id="results" class="margin" aria-labelledby="results-title" aria-describedby="match-rule" hidden>
+          <h2 id="results-title">Results</h2>
+          <p id="empty-result" hidden>No numeric claims found to check.</p>
+          <ol id="notes" class="notes" role="list"></ol>
+        </aside>
+        <svg id="note-lines" class="note-lines" aria-hidden="true" focusable="false"></svg>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <span>Data: World Bank Open Data (CC BY 4.0). Not endorsed by the World Bank.</span>
+      <a href="./THIRD_PARTY_NOTICES.txt">Third-party notices</a>
+    </footer>
+  </div>
+
+  <template id="unknown-reasons">
+    <p data-reason="country_not_found">Country not recognized</p>
+    <p data-reason="country_unavailable">No matching official series</p>
+    <p data-reason="metric_not_found">No matching official series</p>
+    <p data-reason="indicator_unmatched">No matching official series</p>
+    <p data-reason="unit_mismatch">No matching official series</p>
+    <p data-reason="series_unavailable">No matching official series</p>
+    <p data-reason="year_unavailable">No value for that year</p>
+  </template>
+
+  <template id="verdict-note">
+    <li class="note" tabindex="-1">
+      <h3 class="note-title">
+        <a class="note-back" aria-label="Back to the number in the text"></a>
+        <span class="status">
+          <span class="status-icon" aria-hidden="true"></span>
+          <span data-field="status"></span>
+        </span>
+      </h3>
+      <p class="unknown-reason" data-field="unknown"></p>
+      <p class="difference" data-field="difference">
+        <span class="difference-value" data-field="difference-value"></span>
+        <span class="difference-label" data-field="difference-label"></span>
+      </p>
+      <dl class="details">
+        <dt>Claimed value</dt><dd data-field="claim"></dd>
+        <dt>Official value</dt><dd data-field="official"></dd>
+        <dt>Year</dt><dd data-field="year"></dd>
+        <dt>Indicator</dt><dd data-field="indicator"></dd>
+      </dl>
+      <p class="source"><span>Source</span><a rel="noreferrer" data-field="url"></a><span data-field="no-source">No source link</span></p>
+    </li>
+  </template>
+</body>
+</html>
