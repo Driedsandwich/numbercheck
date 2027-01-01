@@ -4,6 +4,7 @@
 //   every host except 127.0.0.1 blocked in the browser, which shows that the page needs nothing else.
 //   --remote: let the page fetch the model from huggingface.co (the real first-use path); only huggingface hosts
 //   are then reachable (the rest stay blocked).
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,5 +63,6 @@ try {
     verdicts: (() => { return null; })() ?? tryJson(await get("document.getElementById('json') ? document.getElementById('json').textContent : 'null'")),
     error: await get("document.body.dataset.error || ''"),
     hosts_requested: [...hosts], responses: reqs.filter((r) => !r.includes("/node_modules/") || !r.startsWith("200")), console: logs.slice(0, 8) }, null, 1));
+  assert.equal(state, "done", await get("document.body.dataset.error || document.getElementById('status')?.textContent"));
 } finally { try { ws?.close(); } catch {} chrome.kill("SIGKILL"); await sleep(300); }
 process.exit(0);
